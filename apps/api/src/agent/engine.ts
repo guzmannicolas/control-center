@@ -1,5 +1,12 @@
 import { GoogleGenAI, type Content, type FunctionDeclaration, Type } from '@google/genai';
-import { executeTool, ensureRepoCloned, GENERAL_CONTEXT, type AgentToolCall } from './tools.js';
+import {
+  executeTool,
+  ensureRepoCloned,
+  GENERAL_CONTEXT,
+  DEFAULT_AGENT_PERMISSIONS,
+  type AgentToolCall,
+  type AgentPermissions,
+} from './tools.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { recordLlmTrace } from '../observability/telemetry.js';
 
@@ -23,6 +30,7 @@ export interface RunAgentOptions {
   provider?: 'gemini' | 'openrouter';
   modelName?: string;
   priorHistory?: ChatTurnMessage[];
+  permissions?: AgentPermissions;
   prisma?: PrismaClient;
 }
 
@@ -35,11 +43,12 @@ const FALLBACK_MODEL_POOL = [
 export const AGENT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'read_file',
-    description: 'Read the text content of a file.',
+    description:
+      'Read the text content of a file. In General context, paths can start with "control-center/..." or "repositories/control-center/...".',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        path: { type: Type.STRING, description: 'Relative path to the file' },
+        path: { type: Type.STRING, description: 'Relative or absolute path to the file' },
       },
       required: ['path'],
     },
@@ -71,7 +80,7 @@ export const AGENT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   },
   {
     name: 'list_files',
-    description: 'List files and directories in a path (use empty string for root).',
+    description: 'List files and directories in a path (use empty string for repositories root).',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -81,7 +90,7 @@ export const AGENT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   },
   {
     name: 'run_command',
-    description: 'Run a shell command on the VPS (e.g. git status, free -h, df -h, uptime, ls, pnpm test).',
+    description: 'Run a shell command on the VPS (e.g. git status, free -h, df -h, docker ps, docker logs).',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -90,19 +99,64 @@ export const AGENT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
       required: ['command'],
     },
   },
+  {
+    name: 'get_observability_status',
+    description:
+      'Query live Control Center Observability service: APM HTTP metrics (latency p50/p95/p99, status codes, slow routes), LLM telemetry (token consumption, USD cost by model, error rate), and recent LLM traces.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+  {
+    name: 'get_knowledge_context',
+    description:
+      'Read Control Center Knowledge Base architecture docs, database schema, deployment playbooks, or agent skills.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        slug: {
+          type: Type.STRING,
+          description: 'Optional document slug (e.g. "architecture", "database-schema", "functions"). Omit to get overview.',
+        },
+        topic: {
+          type: Type.STRING,
+          description: 'Optional topic filter ("all", "architecture", "skills").',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_vps_security_audit',
+    description:
+      'Run a live VPS Security Hardening Audit checking SSH config, UFW firewall, Fail2ban, Docker privileges, and OS updates.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+  {
+    name: 'get_crm_leads_summary',
+    description:
+      'Query live B2B Sales & Leads statistics from PostgreSQL (counts by status, leads without websites, recent leads).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
 ];
 
-// OpenRouter JSON Schema formatted tools
 const OPENROUTER_TOOLS = [
   {
     type: 'function',
     function: {
       name: 'read_file',
-      description: 'Read the text content of a file.',
+      description:
+        'Read the text content of a file. In General context, paths can start with "control-center/..." or "repositories/control-center/...".',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Relative path to the file' },
+          path: { type: 'string', description: 'Relative or absolute path to the file' },
         },
         required: ['path'],
       },
@@ -143,7 +197,7 @@ const OPENROUTER_TOOLS = [
     type: 'function',
     function: {
       name: 'list_files',
-      description: 'List files and directories in a path (use empty string for root).',
+      description: 'List files and directories in a path (use empty string for repositories root).',
       parameters: {
         type: 'object',
         properties: {
@@ -156,7 +210,7 @@ const OPENROUTER_TOOLS = [
     type: 'function',
     function: {
       name: 'run_command',
-      description: 'Run a shell command on the VPS (e.g. git status, free -h, df -h, uptime, ls, pnpm test).',
+      description: 'Run a shell command on the VPS (e.g. git status, free -h, df -h, docker ps, docker logs).',
       parameters: {
         type: 'object',
         properties: {
@@ -166,22 +220,104 @@ const OPENROUTER_TOOLS = [
       },
     },
   },
+  {
+    type: 'function',
+    function: {
+      name: 'get_observability_status',
+      description:
+        'Query live Control Center Observability service: APM HTTP metrics (latency p50/p95/p99, status codes, slow routes), LLM telemetry (token consumption, USD cost by model, error rate), and recent LLM traces.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_knowledge_context',
+      description:
+        'Read Control Center Knowledge Base architecture docs, database schema, deployment playbooks, or agent skills.',
+      parameters: {
+        type: 'object',
+        properties: {
+          slug: {
+            type: 'string',
+            description: 'Optional document slug (e.g. "architecture", "database-schema", "functions").',
+          },
+          topic: {
+            type: 'string',
+            description: 'Optional topic filter ("all", "architecture", "skills").',
+          },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_vps_security_audit',
+      description:
+        'Run a live VPS Security Hardening Audit checking SSH config, UFW firewall, Fail2ban, Docker privileges, and OS updates.',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_crm_leads_summary',
+      description:
+        'Query live B2B Sales & Leads statistics from PostgreSQL (counts by status, leads without websites, recent leads).',
+      parameters: {
+        type: 'object',
+        properties: {},
+      },
+    },
+  },
 ];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function buildSystemInstruction(repo: string, isGeneral: boolean): string {
+function buildSystemInstruction(
+  repo: string,
+  isGeneral: boolean,
+  permissions: AgentPermissions
+): string {
+  const activeScopes = Object.entries(permissions.scopes)
+    .filter(([, enabled]) => enabled)
+    .map(([k]) => k)
+    .join(', ');
+  const disabledScopes = Object.entries(permissions.scopes)
+    .filter(([, enabled]) => !enabled)
+    .map(([k]) => k)
+    .join(', ');
+
+  const permSummary = `ACTIVE PERMISSION MODE: ${permissions.mode.toUpperCase()}
+Enabled Scopes: ${activeScopes || 'none'}
+Disabled Scopes: ${disabledScopes || 'none'}`;
+
+  const nativeServicesDoc = `NATIVE CONTROL CENTER SERVICE TOOLS:
+- When the user asks about the **Observability** service (APM metrics, latency, LLM token usage, costs, or traces), call \`get_observability_status\` and/or read \`control-center/apps/web/src/pages/Observability.tsx\` and \`control-center/apps/api/src/routes/observability.ts\`.
+- When the user asks about **Architecture, Database Schema, or Knowledge Base**, call \`get_knowledge_context\`.
+- When the user asks about **VPS Security**, call \`get_vps_security_audit\`.
+- When the user asks about **Leads or Sales CRM**, call \`get_crm_leads_summary\`.`;
+
   return isGeneral
-    ? `You are an autonomous senior DevOps and full-stack developer agent running on Nicolas Guzman's Linux VPS (Contabo).
-Your working directory is '/home/adminnico', and all git repositories live in '/home/adminnico/repositories'.
-IMPORTANT CAPABILITIES IN THIS ENVIRONMENT:
-1. You have FULL Docker CLI access via '/var/run/docker.sock': you can run 'docker ps', 'docker system df', 'docker images', 'docker logs <container>', 'docker stats --no-stream', etc.
-2. The entire VPS host root filesystem '/' is mounted read-only at '/host', and '/home/adminnico' is mounted read-write at '/home/adminnico'.
-   - To inspect VPS disk space and what consumes the most storage, run: 'df -h /host', 'docker system df', 'du -xh --max-depth=1 /host 2>/dev/null | sort -hr', and 'du -xh --max-depth=2 /home/adminnico 2>/dev/null | sort -hr'.
-3. You can also inspect RAM/swap ('free -h'), CPU/uptime ('uptime'), and work across any repository inside '/home/adminnico/repositories'.
-Respond in the same language as the user (Spanish by default). Be concise, structured, and helpful.`
+    ? `You are an autonomous senior DevOps and full-stack developer agent running inside Nicolas Guzman's Control Center on his Linux VPS (Contabo).
+${permSummary}
+
+ENVIRONMENT & PATHS:
+1. All git repositories live in '/home/adminnico/repositories' (for example: 'control-center', 'minijuegos', 'nikipepperstattoo', 'resume.nicoguzmandev', 'susterart').
+2. For \`read_file\` and \`list_files\`, you can pass paths relative to '/home/adminnico/repositories' (e.g. 'control-center/apps/web/src/pages/Observability.tsx') OR absolute paths starting with '/home/adminnico/...'.
+3. You have Docker CLI access via '/var/run/docker.sock' (\`docker ps\`, \`docker logs\`, \`docker system df\`) and VPS host root mounted at '/host'.
+${nativeServicesDoc}
+Respond in the same language as the user (Spanish by default). Be concise, accurate, and structured.`
     : `You are an autonomous senior developer agent operating inside the repository '${repo}' (/home/adminnico/repositories/${repo}) on Nicolas Guzman's Linux VPS.
-You have access to tools to read, edit, write files, inspect directories, and run shell commands (including git, docker, pnpm, etc.).
+${permSummary}
+${nativeServicesDoc}
 Always inspect existing code before modifying it. Respond in the same language as the user (Spanish by default).`;
 }
 
@@ -192,7 +328,9 @@ async function* runOpenRouterLoop(
   apiKey: string,
   modelName: string,
   priorHistory: ChatTurnMessage[],
-  systemInstruction: string
+  systemInstruction: string,
+  permissions: AgentPermissions,
+  prisma?: PrismaClient
 ): AsyncGenerator<AgentStepEvent> {
   const chosenModel = modelName && modelName !== 'auto' ? modelName : 'meta-llama/llama-3.3-70b-instruct';
 
@@ -231,6 +369,7 @@ async function* runOpenRouterLoop(
   while (turns < MAX_TURNS) {
     turns++;
     let responseData: any = null;
+    const startTime = Date.now();
 
     try {
       const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -249,13 +388,44 @@ async function* runOpenRouterLoop(
         }),
       });
 
+      const durationMs = Date.now() - startTime;
+
       if (!res.ok) {
         const errorText = await res.text();
+        if (prisma) {
+          void recordLlmTrace(prisma, {
+            provider: 'openrouter',
+            model: chosenModel,
+            caller: 'agent',
+            durationMs,
+            status: 'error',
+            errorMessage: errorText.slice(0, 500),
+            promptPreview: instruction.slice(0, 500),
+            metadata: { repo, turn: turns },
+          });
+        }
         yield { type: 'error', content: `OpenRouter error (${res.status}): ${errorText}` };
         return;
       }
 
       responseData = await res.json();
+
+      if (prisma) {
+        const usage = responseData?.usage;
+        const textPreview = responseData?.choices?.[0]?.message?.content;
+        void recordLlmTrace(prisma, {
+          provider: 'openrouter',
+          model: chosenModel,
+          caller: 'agent',
+          promptTokens: usage?.prompt_tokens ?? 0,
+          completionTokens: usage?.completion_tokens ?? 0,
+          durationMs,
+          status: 'ok',
+          promptPreview: instruction.slice(0, 500),
+          responsePreview: typeof textPreview === 'string' ? textPreview.slice(0, 500) : null,
+          metadata: { repo, turn: turns },
+        });
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       yield { type: 'error', content: `OpenRouter network error: ${msg}` };
@@ -266,7 +436,7 @@ async function* runOpenRouterLoop(
     const assistantMsg = choice?.message;
 
     if (!assistantMsg) {
-      yield { type: 'error', content: 'Respuesta vacía de OpenRouter' };
+      yield { type: 'error', content: 'Empty response from OpenRouter' };
       return;
     }
 
@@ -276,7 +446,7 @@ async function* runOpenRouterLoop(
     const toolCalls = assistantMsg.tool_calls;
 
     if (!toolCalls || toolCalls.length === 0) {
-      yield { type: 'final', content: typeof textContent === 'string' ? textContent : 'Tarea completada.' };
+      yield { type: 'final', content: typeof textContent === 'string' ? textContent : 'Task completed.' };
       return;
     }
 
@@ -306,7 +476,7 @@ async function* runOpenRouterLoop(
         toolArgs: toolCall.args,
       };
 
-      const result = await executeTool(repo, toolCall);
+      const result = await executeTool(repo, toolCall, { permissions, prisma });
 
       yield {
         type: 'tool_result',
@@ -323,7 +493,7 @@ async function* runOpenRouterLoop(
     }
   }
 
-  yield { type: 'error', content: 'El agente alcanzó el límite máximo de pasos por turno (25).' };
+  yield { type: 'error', content: 'The agent reached the maximum step limit per turn (25).' };
 }
 
 // Gemini Runner
@@ -334,6 +504,7 @@ async function* runGeminiLoop(
   modelName: string,
   priorHistory: ChatTurnMessage[],
   systemInstruction: string,
+  permissions: AgentPermissions,
   prisma?: PrismaClient
 ): AsyncGenerator<AgentStepEvent> {
   const ai = new GoogleGenAI({ apiKey });
@@ -424,7 +595,7 @@ async function* runGeminiLoop(
           if (attempt >= modelPool.length - 1) {
             yield {
               type: 'thought',
-              content: `[Rate Limit] Limite de solicitudes alcanzado; esperando 10s y rotando a ${nextModel}...`,
+              content: `[Rate Limit] Request quota reached; waiting 10s and rotating to ${nextModel}...`,
             };
             await sleep(10_000);
           }
@@ -449,7 +620,7 @@ async function* runGeminiLoop(
     const functionCalls = response.functionCalls;
 
     if (!functionCalls || functionCalls.length === 0) {
-      yield { type: 'final', content: text ?? 'Tarea completada.' };
+      yield { type: 'final', content: text ?? 'Task completed.' };
       return;
     }
 
@@ -473,7 +644,7 @@ async function* runGeminiLoop(
         toolArgs: toolCall.args,
       };
 
-      const result = await executeTool(repo, toolCall);
+      const result = await executeTool(repo, toolCall, { permissions, prisma });
 
       yield {
         type: 'tool_result',
@@ -496,7 +667,7 @@ async function* runGeminiLoop(
     });
   }
 
-  yield { type: 'error', content: 'El agente alcanzó el límite máximo de pasos por turno (25).' };
+  yield { type: 'error', content: 'The agent reached the maximum step limit per turn (25).' };
 }
 
 export async function* runAgentLoop(options: RunAgentOptions): AsyncGenerator<AgentStepEvent> {
@@ -507,6 +678,7 @@ export async function* runAgentLoop(options: RunAgentOptions): AsyncGenerator<Ag
     provider = 'gemini',
     modelName = 'auto',
     priorHistory = [],
+    permissions = DEFAULT_AGENT_PERMISSIONS,
     prisma,
   } = options;
 
@@ -519,20 +691,38 @@ export async function* runAgentLoop(options: RunAgentOptions): AsyncGenerator<Ag
       return;
     }
     if (cloneStatus.cloned) {
-      yield { type: 'thought', content: `[Git] Repositorio 'guzmannicolas/${repo}' clonado desde GitHub al VPS.` };
+      yield { type: 'thought', content: `[Git] Repository 'guzmannicolas/${repo}' cloned from GitHub to VPS.` };
     }
   }
 
-  const systemInstruction = buildSystemInstruction(repo, isGeneral);
+  const systemInstruction = buildSystemInstruction(repo, isGeneral, permissions);
 
   if (!apiKey) {
-    yield { type: 'error', content: `Falta configurar la API Key para el proveedor '${provider}'.` };
+    yield { type: 'error', content: `Missing API Key for provider '${provider}'.` };
     return;
   }
 
   if (provider === 'openrouter') {
-    yield* runOpenRouterLoop(repo, instruction, apiKey, modelName, priorHistory, systemInstruction);
+    yield* runOpenRouterLoop(
+      repo,
+      instruction,
+      apiKey,
+      modelName,
+      priorHistory,
+      systemInstruction,
+      permissions,
+      prisma
+    );
   } else {
-    yield* runGeminiLoop(repo, instruction, apiKey, modelName, priorHistory, systemInstruction, prisma);
+    yield* runGeminiLoop(
+      repo,
+      instruction,
+      apiKey,
+      modelName,
+      priorHistory,
+      systemInstruction,
+      permissions,
+      prisma
+    );
   }
 }

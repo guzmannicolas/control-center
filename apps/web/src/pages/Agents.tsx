@@ -7,9 +7,11 @@ import {
   EditIcon,
   FolderIcon,
   GearIcon,
+  ObservabilityIcon,
   PlusIcon,
   RefreshIcon,
   SearchIcon,
+  ShieldIcon,
   TerminalIcon,
   TrashIcon,
   VpsIcon,
@@ -58,12 +60,85 @@ const ACTIVE_SESSION_KEY = 'cc_agent_active_session_v1';
 const LEGACY_SETTINGS_KEY = 'cc_agent_settings_v1';
 const SIDEBAR_STATE_KEY = 'cc_agent_sidebar_open_v1';
 
+export type AgentPermissionMode = 'readonly' | 'supervised' | 'autonomous';
+
+export interface AgentPermissionScopes {
+  observabilityRead: boolean;
+  vpsRead: boolean;
+  vpsExec: boolean;
+  reposRead: boolean;
+  reposWrite: boolean;
+  knowledgeRead: boolean;
+  crmRead: boolean;
+}
+
+export interface AgentPermissions {
+  mode: AgentPermissionMode;
+  scopes: AgentPermissionScopes;
+}
+
+const DEFAULT_PERMISSIONS: AgentPermissions = {
+  mode: 'autonomous',
+  scopes: {
+    observabilityRead: true,
+    vpsRead: true,
+    vpsExec: true,
+    reposRead: true,
+    reposWrite: true,
+    knowledgeRead: true,
+    crmRead: true,
+  },
+};
+
+const PERMISSION_SCOPE_ITEMS: Array<{
+  key: keyof AgentPermissionScopes;
+  label: string;
+  desc: string;
+}> = [
+  {
+    key: 'observabilityRead',
+    label: 'Observability & APM Telemetry',
+    desc: 'Read live API latency (p50/p95/p99), LLM token usage, USD costs, and traces',
+  },
+  {
+    key: 'vpsRead',
+    label: 'VPS Status & Security Audit',
+    desc: 'Inspect VPS resources, Docker containers, and run security hardening audits',
+  },
+  {
+    key: 'vpsExec',
+    label: 'Terminal & Docker Execution',
+    desc: 'Execute shell and Docker CLI commands on the Contabo VPS',
+  },
+  {
+    key: 'reposRead',
+    label: 'Repositories Read Access',
+    desc: 'Read source code files and directory trees in /home/adminnico/repositories',
+  },
+  {
+    key: 'reposWrite',
+    label: 'Repositories Write Access',
+    desc: 'Create and edit source code files inside repositories',
+  },
+  {
+    key: 'knowledgeRead',
+    label: 'Knowledge Base & MCP Docs',
+    desc: 'Read system architecture, database schema, and operational playbooks',
+  },
+  {
+    key: 'crmRead',
+    label: 'CRM & Sales Pipeline',
+    desc: 'Query B2B leads, conversion counts, and outreach status from PostgreSQL',
+  },
+];
+
 interface AgentVaultConfig {
   defaultProvider: 'gemini' | 'openrouter';
   geminiConfigured: boolean;
   geminiMasked: string | null;
   openrouterConfigured: boolean;
   openrouterMasked: string | null;
+  permissions?: AgentPermissions;
 }
 
 const FALLBACK_REPOS: RepoOption[] = [
@@ -121,13 +196,13 @@ const QUICK_PROMPTS = [
       'Inspect repository structure, read package.json, and provide a technical architecture summary and available scripts.',
   },
   {
-    title: 'Container Logs & Diagnostics',
-    subtitle: 'Verify recent logs and health status of API, Worker, and Caddy',
-    category: 'Diagnostics',
+    title: 'Observability & LLM Telemetry',
+    subtitle: 'Analyze APM latency, HTTP status codes, token usage, and LLM costs',
+    category: 'Observability',
     repo: GENERAL_CONTEXT,
     icon: 'agent' as const,
     prompt:
-      'Check the last 25 log lines of control-center-api-1 and control-center-worker-1, and verify if there are any recent errors or warnings.',
+      'Use get_observability_status to inspect the Control Center Observability service and give me a summary of APM latency, request volume, LLM token consumption, cost by model, and recent traces.',
   },
 ];
 
@@ -370,9 +445,12 @@ export function AgentsPage() {
     geminiMasked: null,
     openrouterConfigured: false,
     openrouterMasked: null,
+    permissions: DEFAULT_PERMISSIONS,
   });
+  const [permissions, setPermissions] = useState<AgentPermissions>(DEFAULT_PERMISSIONS);
   const [savingSettings, setSavingSettings] = useState<boolean>(false);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
+  const [showPermissionsModal, setShowPermissionsModal] = useState<boolean>(false);
 
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
     try {
@@ -447,6 +525,9 @@ export function AgentsPage() {
       .then((cfg: AgentVaultConfig | null) => {
         if (!active || !cfg) return;
         setVaultConfig(cfg);
+        if (cfg.permissions) {
+          setPermissions(cfg.permissions);
+        }
         if (!activeSession?.provider) {
           setProvider(cfg.defaultProvider);
           if (cfg.defaultProvider === 'openrouter') {
@@ -595,6 +676,7 @@ export function AgentsPage() {
       if (res.ok) {
         const cfg = (await res.json()) as AgentVaultConfig;
         setVaultConfig(cfg);
+        if (cfg.permissions) setPermissions(cfg.permissions);
       }
     } catch {
       // ignore
@@ -602,6 +684,24 @@ export function AgentsPage() {
       setSavingSettings(false);
       setShowSettingsModal(false);
     }
+  }
+
+  function handleUpdatePermissions(nextPerms: AgentPermissions) {
+    setPermissions(nextPerms);
+    fetch(`${BASE}/api/agent/config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ permissions: nextPerms }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg: AgentVaultConfig | null) => {
+        if (cfg) {
+          setVaultConfig(cfg);
+          if (cfg.permissions) setPermissions(cfg.permissions);
+        }
+      })
+      .catch(() => {});
   }
 
   function handleStop() {
@@ -1241,6 +1341,190 @@ export function AgentsPage() {
         </div>
       )}
 
+      {/* Permissions & Access Control Modal */}
+      {showPermissionsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-2xl border border-line bg-surface p-6 shadow-2xl">
+            <div className="flex items-center justify-between pb-4 border-b border-line">
+              <div className="flex items-center gap-2">
+                <ShieldIcon size={18} className="text-series" />
+                <div>
+                  <h3 className="text-base font-semibold text-ink">Agent Permissions & Access Control</h3>
+                  <p className="text-[11px] text-muted">
+                    Configure which Control Center services and execution capabilities the agent can access.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPermissionsModal(false)}
+                className="rounded-lg p-1 text-muted hover:bg-page hover:text-ink transition"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-5 text-xs">
+              {/* Execution Mode Selector */}
+              <div>
+                <label className="block font-semibold text-ink mb-2">Execution Mode</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    {
+                      id: 'readonly' as const,
+                      title: 'Read-Only',
+                      desc: 'Inspect only. Blocks file edits & mutating commands.',
+                    },
+                    {
+                      id: 'supervised' as const,
+                      title: 'Supervised',
+                      desc: 'Standard access within enabled scopes.',
+                    },
+                    {
+                      id: 'autonomous' as const,
+                      title: 'Autonomous',
+                      desc: 'Full execution across all enabled scopes.',
+                    },
+                  ].map((m) => {
+                    const active = permissions.mode === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() =>
+                          handleUpdatePermissions({
+                            ...permissions,
+                            mode: m.id,
+                          })
+                        }
+                        className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                          active
+                            ? 'border-series bg-series/15 text-ink ring-1 ring-series/40'
+                            : 'border-line bg-page text-muted hover:text-ink'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between w-full">
+                          <span className={`font-semibold ${active ? 'text-series' : 'text-ink'}`}>
+                            {m.title}
+                          </span>
+                          {active && <span className="size-1.5 rounded-full bg-series" />}
+                        </div>
+                        <span className="mt-1 text-[10.5px] leading-snug text-muted">{m.desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Service Scopes Toggles */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="font-semibold text-ink">Service & Tool Permission Scopes</label>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdatePermissions({
+                          ...permissions,
+                          scopes: {
+                            observabilityRead: true,
+                            vpsRead: true,
+                            vpsExec: true,
+                            reposRead: true,
+                            reposWrite: true,
+                            knowledgeRead: true,
+                            crmRead: true,
+                          },
+                        })
+                      }
+                      className="text-series hover:underline cursor-pointer"
+                    >
+                      Enable all
+                    </button>
+                    <span className="text-muted">·</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdatePermissions({
+                          ...permissions,
+                          mode: 'readonly',
+                          scopes: {
+                            observabilityRead: true,
+                            vpsRead: true,
+                            vpsExec: false,
+                            reposRead: true,
+                            reposWrite: false,
+                            knowledgeRead: true,
+                            crmRead: true,
+                          },
+                        })
+                      }
+                      className="text-muted hover:text-ink hover:underline cursor-pointer"
+                    >
+                      Safe preset
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
+                  {PERMISSION_SCOPE_ITEMS.map((item) => {
+                    const enabled = permissions.scopes[item.key];
+                    return (
+                      <div
+                        key={item.key}
+                        onClick={() =>
+                          handleUpdatePermissions({
+                            ...permissions,
+                            scopes: {
+                              ...permissions.scopes,
+                              [item.key]: !enabled,
+                            },
+                          })
+                        }
+                        className="flex items-center justify-between gap-3 rounded-xl border border-line bg-page px-3.5 py-2.5 hover:border-series/40 transition cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-ink">{item.label}</div>
+                          <div className="text-[11px] text-muted truncate">{item.desc}</div>
+                        </div>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={enabled}
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                            enabled ? 'bg-series' : 'bg-line'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block size-3.5 transform rounded-full bg-white transition-transform ${
+                              enabled ? 'translate-x-4.5' : 'translate-x-1'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-3 border-t border-line">
+                <span className="text-[11px] text-muted">
+                  Synced automatically to VPS Vault across all devices.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPermissionsModal(false)}
+                  className="rounded-xl bg-series px-5 py-2 font-semibold text-white hover:opacity-95 transition cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Mobile Slide-Over History Sidebar */}
       {mobileHistoryOpen && (
         <div className="fixed inset-0 z-40 flex md:hidden">
@@ -1363,6 +1647,19 @@ export function AgentsPage() {
                 <span>New</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setShowPermissionsModal(true)}
+              title="Agent Permissions & Service Scopes"
+              className="flex items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-2 hover:text-ink hover:border-series/40 transition cursor-pointer"
+            >
+              <ShieldIcon size={14} className="text-series" />
+              <span className="hidden sm:inline capitalize">{permissions.mode}</span>
+              <span className="rounded bg-page px-1.5 py-0.2 font-mono text-[10px] text-muted">
+                {Object.values(permissions.scopes).filter(Boolean).length}/
+                {Object.keys(permissions.scopes).length}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => setShowSettingsModal(true)}

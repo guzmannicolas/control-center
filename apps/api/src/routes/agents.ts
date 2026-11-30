@@ -7,7 +7,9 @@ import {
   loadChatSessions,
   upsertChatSession,
   deleteChatSession,
+  normalizeAgentPermissions,
   type StoredChatSession,
+  type AgentPermissions,
 } from '../agent/tools.js';
 import { getVaultSecretValue, upsertVaultItem, VAULT_PROJECT } from '../vault/vault.js';
 import { deployVaultToDisk } from '../vault/audit.js';
@@ -18,6 +20,16 @@ function maskApiKey(secret: string | undefined): string | null {
     return `${secret.slice(0, 4)}...${secret.slice(-3)}`;
   }
   return `${secret.slice(0, 10)}...${secret.slice(-6)}`;
+}
+
+function loadStoredPermissions(): AgentPermissions {
+  const raw = getVaultSecretValue('AGENT_PERMISSIONS_JSON');
+  if (!raw) return normalizeAgentPermissions(null);
+  try {
+    return normalizeAgentPermissions(JSON.parse(raw) as Partial<AgentPermissions>);
+  } catch {
+    return normalizeAgentPermissions(null);
+  }
 }
 
 function getAgentVaultConfig() {
@@ -39,6 +51,7 @@ function getAgentVaultConfig() {
     geminiMasked: maskApiKey(geminiKey),
     openrouterConfigured: Boolean(openrouterKey),
     openrouterMasked: maskApiKey(openrouterKey),
+    permissions: loadStoredPermissions(),
   };
 }
 
@@ -59,6 +72,7 @@ export const agentRoutes: FastifyPluginAsync<{ prisma?: PrismaClient }> = async 
       provider?: 'gemini' | 'openrouter';
       geminiApiKey?: string;
       openrouterApiKey?: string;
+      permissions?: Partial<AgentPermissions>;
     };
 
     try {
@@ -97,7 +111,26 @@ export const agentRoutes: FastifyPluginAsync<{ prisma?: PrismaClient }> = async 
         process.env.GEMINI_API_KEY = cleanGemKey;
       }
 
-      // Sync updated Vault variables to .env file on disk without restarting container mid-request
+      if (body.permissions) {
+        const currentPerms = loadStoredPermissions();
+        const mergedPerms = normalizeAgentPermissions({
+          mode: body.permissions.mode ?? currentPerms.mode,
+          scopes: {
+            ...currentPerms.scopes,
+            ...(body.permissions.scopes ?? {}),
+          },
+        });
+        const jsonStr = JSON.stringify(mergedPerms);
+        upsertVaultItem({
+          key: 'AGENT_PERMISSIONS_JSON',
+          value: jsonStr,
+          project: VAULT_PROJECT,
+          description: 'Agent RBAC Execution Mode and Service Permission Scopes',
+          isSecret: false,
+        });
+        process.env.AGENT_PERMISSIONS_JSON = jsonStr;
+      }
+
       try {
         await deployVaultToDisk(VAULT_PROJECT, false);
       } catch {
@@ -161,8 +194,8 @@ export const agentRoutes: FastifyPluginAsync<{ prisma?: PrismaClient }> = async 
       });
     }
 
-    // Inform Fastify that we take manual control of writing the raw response,
-    // which prevents Fastify hooks (e.g. onSend) from running and crashing the stream.
+    const permissions = loadStoredPermissions();
+
     reply.hijack();
 
     const origin = req.headers.origin || 'https://control.nicoguzmandev.com';
@@ -183,6 +216,7 @@ export const agentRoutes: FastifyPluginAsync<{ prisma?: PrismaClient }> = async 
         provider,
         modelName: body.model || 'auto',
         priorHistory: history,
+        permissions,
         prisma,
       })) {
         reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
