@@ -132,7 +132,7 @@ export const agentRoutes: FastifyPluginAsync<{ prisma?: PrismaClient }> = async 
       }
 
       try {
-        await deployVaultToDisk(VAULT_PROJECT, false);
+        await deployVaultToDisk(VAULT_PROJECT);
       } catch {
         // Ignore disk sync error in local dev environments
       }
