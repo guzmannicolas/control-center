@@ -1,10 +1,11 @@
-import type { AgentPermissions, AgentPermissionScopes, RepoOption } from './types.ts';
+﻿import type { AgentPermissions, AgentPermissionScopes, RepoOption } from './types.ts';
 
 export const GENERAL_CONTEXT = '__general__';
 export const STORAGE_KEY = 'cc_agent_sessions_v1';
 export const ACTIVE_SESSION_KEY = 'cc_agent_active_session_v1';
 export const LEGACY_SETTINGS_KEY = 'cc_agent_settings_v1';
 export const SIDEBAR_STATE_KEY = 'cc_agent_sidebar_open_v1';
+export const ORCHESTRATOR_STATE_KEY = 'cc_agent_orchestrator_v1';
 
 export const DEFAULT_PERMISSIONS: AgentPermissions = {
   mode: 'autonomous',

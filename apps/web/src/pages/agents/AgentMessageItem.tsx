@@ -1,6 +1,7 @@
-import type { ChatMessage } from './types.ts';
+﻿import type { ChatMessage } from './types.ts';
 import { AgentIcon, CheckIcon, ClipboardIcon } from '../../components/Icons.tsx';
 import { MarkdownMessage } from './AgentMarkdown.tsx';
+import { RunProgress } from './RunProgress.tsx';
 
 interface AgentMessageItemProps {
   message: ChatMessage;
@@ -10,6 +11,8 @@ interface AgentMessageItemProps {
   onToggleActivity: () => void;
   onToggleTool: (toolKey: string) => void;
   onCopy: (text: string) => void;
+  apiBase: string;
+  onRunFinished: (text: string, status: 'done' | 'error') => void;
 }
 
 export function AgentMessageItem({
@@ -20,6 +23,8 @@ export function AgentMessageItem({
   onToggleActivity,
   onToggleTool,
   onCopy,
+  apiBase,
+  onRunFinished,
 }: AgentMessageItemProps) {
   if (m.role === 'user') {
     return (
@@ -71,6 +76,8 @@ export function AgentMessageItem({
             {m.contextLabel}
           </span>
         </div>
+
+        {m.runId && <RunProgress runId={m.runId} apiBase={apiBase} onFinished={onRunFinished} />}
 
         {/* Collapsible Reasoning & Tool Calls Block */}
         {hasActivity && (
@@ -176,7 +183,7 @@ export function AgentMessageItem({
         )}
 
         {/* Streaming Pulse Indicator when no text yet */}
-        {m.status === 'streaming' && !m.text && (
+        {m.status === 'streaming' && !m.text && !m.runId && (
           <div className="flex items-center gap-2 py-1 text-xs text-muted">
             <span className="inline-block size-2 animate-ping rounded-full bg-series" />
             <span>Generating response...</span>

@@ -1,5 +1,5 @@
-import type { PrismaClient } from '../../generated/prisma/client.js';
-import type { AgentStepEvent, ChatTurnMessage, AgentPermissions, AgentToolCall } from '../types.js';
+﻿import type { PrismaClient } from '../../generated/prisma/client.js';
+import type { AgentStepEvent, ChatTurnMessage, AgentPermissions, AgentToolCall, LoopExtras } from '../types.js';
 import { toOpenRouterTools } from '../schema.js';
 import { executeTool } from '../executors/index.js';
 import { recordLlmTrace } from '../../observability/telemetry.js';
@@ -23,7 +23,8 @@ export async function* runOpenRouterLoop(
   priorHistory: ChatTurnMessage[],
   systemInstruction: string,
   permissions: AgentPermissions,
-  prisma?: PrismaClient
+  prisma?: PrismaClient,
+  extras?: LoopExtras
 ): AsyncGenerator<AgentStepEvent> {
   const chosenModel = modelName && modelName !== 'auto' ? modelName : 'meta-llama/llama-3.3-70b-instruct';
 
@@ -52,6 +53,7 @@ export async function* runOpenRouterLoop(
   while (turns < MAX_TURNS) {
     turns++;
     let responseData: any = null;
+    await extras?.beforeRequest?.();
     const startTime = Date.now();
 
     try {
@@ -84,7 +86,7 @@ export async function* runOpenRouterLoop(
             status: 'error',
             errorMessage: errorText.slice(0, 500),
             promptPreview: instruction.slice(0, 500),
-            metadata: { repo, turn: turns },
+            metadata: { repo, turn: turns, ...extras?.traceMeta },
           });
         }
         yield { type: 'error', content: `OpenRouter error (${res.status}): ${errorText}` };
@@ -106,7 +108,7 @@ export async function* runOpenRouterLoop(
           status: 'ok',
           promptPreview: instruction.slice(0, 500),
           responsePreview: typeof textPreview === 'string' ? textPreview.slice(0, 500) : null,
-          metadata: { repo, turn: turns },
+          metadata: { repo, turn: turns, ...extras?.traceMeta },
         });
       }
     } catch (err: unknown) {

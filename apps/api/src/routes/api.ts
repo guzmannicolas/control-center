@@ -1,9 +1,10 @@
-import { timingSafeEqual } from 'node:crypto';
+﻿import { timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
 import { SESSION_COOKIE, findSessionUser } from '../auth/sessions.js';
 import { marketingRoutes } from '../marketing/routes.js';
 import { monitoringRoutes } from './monitoring.js';
 import { agentRoutes } from './agents.js';
+import { agentRunRoutes } from './agent-runs.js';
 import { opsRoutes } from './ops.js';
 import { leadsRoutes } from './leads.js';
 import { infraRoutes } from './infra.js';
@@ -84,6 +85,7 @@ export const apiRoutes: FastifyPluginAsync<{ prisma: PrismaClient; redis?: Redis
   app.register(marketingRoutes, { prefix: '/marketing', prisma });
   app.register(monitoringRoutes, { prisma });
   app.register(agentRoutes, { prisma });
+  if (redis) app.register(agentRunRoutes, { prisma, redis });
   app.register(opsRoutes, { prisma });
   app.register(leadsRoutes, { prisma });
   app.register(infraRoutes);

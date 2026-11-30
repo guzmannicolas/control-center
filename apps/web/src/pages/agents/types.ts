@@ -1,4 +1,4 @@
-export interface AgentEvent {
+﻿export interface AgentEvent {
   type: 'thought' | 'tool_call' | 'tool_result' | 'final' | 'error';
   content: string;
   toolName?: string;
@@ -23,6 +23,8 @@ export interface ChatMessage {
   events: AgentEvent[];
   status: 'streaming' | 'done' | 'error';
   createdAt?: string;
+  /** Set when the message is driven by a background orchestrator run. */
+  runId?: string;
 }
 
 export interface ChatSession {

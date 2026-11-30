@@ -1,6 +1,6 @@
-import { GoogleGenAI, type Content } from '@google/genai';
+﻿import { GoogleGenAI, type Content } from '@google/genai';
 import type { PrismaClient } from '../../generated/prisma/client.js';
-import type { AgentStepEvent, ChatTurnMessage, AgentPermissions, AgentToolCall } from '../types.js';
+import type { AgentStepEvent, ChatTurnMessage, AgentPermissions, AgentToolCall, LoopExtras } from '../types.js';
 import { toGeminiTools } from '../schema.js';
 import { executeTool } from '../executors/index.js';
 import { recordLlmTrace } from '../../observability/telemetry.js';
@@ -21,7 +21,8 @@ export async function* runGeminiLoop(
   priorHistory: ChatTurnMessage[],
   systemInstruction: string,
   permissions: AgentPermissions,
-  prisma?: PrismaClient
+  prisma?: PrismaClient,
+  extras?: LoopExtras
 ): AsyncGenerator<AgentStepEvent> {
   const ai = new GoogleGenAI({ apiKey });
 
@@ -55,6 +56,7 @@ export async function* runGeminiLoop(
 
     for (let attempt = 0; attempt < modelPool.length + 2; attempt++) {
       const currentModel = modelPool[activeModelIdx % modelPool.length]!;
+      await extras?.beforeRequest?.();
       const startTime = Date.now();
       try {
         response = await ai.models.generateContent({
@@ -78,7 +80,7 @@ export async function* runGeminiLoop(
             status: 'ok',
             promptPreview: instruction.slice(0, 500),
             responsePreview: response.text ? response.text.slice(0, 500) : null,
-            metadata: { repo, turn: turns },
+            metadata: { repo, turn: turns, ...extras?.traceMeta },
           });
         }
         break;
@@ -102,7 +104,7 @@ export async function* runGeminiLoop(
             status: isQuotaOrOverload ? 'fallback' : 'error',
             errorMessage: msg,
             promptPreview: instruction.slice(0, 500),
-            metadata: { repo, turn: turns, attempt },
+            metadata: { repo, turn: turns, attempt, ...extras?.traceMeta },
           });
         }
 

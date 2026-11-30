@@ -13,6 +13,7 @@ import {
   ACTIVE_SESSION_KEY,
   LEGACY_SETTINGS_KEY,
   SIDEBAR_STATE_KEY,
+  ORCHESTRATOR_STATE_KEY,
   DEFAULT_PERMISSIONS,
   FALLBACK_REPOS,
   GEMINI_MODELS,
@@ -118,6 +119,26 @@ export function AgentsPage() {
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [expandedActivity, setExpandedActivity] = useState<Record<string, boolean>>({});
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
+
+  const [orchestrator, setOrchestrator] = useState<{ enabled: boolean; free: boolean; allowPrivate: boolean }>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ORCHESTRATOR_STATE_KEY) ?? 'null');
+      if (saved && typeof saved === 'object') {
+        return { enabled: !!saved.enabled, free: !!saved.free, allowPrivate: !!saved.allowPrivate };
+      }
+    } catch {
+      // ignore
+    }
+    return { enabled: false, free: false, allowPrivate: false };
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ORCHESTRATOR_STATE_KEY, JSON.stringify(orchestrator));
+    } catch {
+      // ignore
+    }
+  }, [orchestrator]);
 
   const { isListening, toggleListening } = useVoiceDictation(input, setInput);
 
@@ -429,6 +450,37 @@ export function AgentsPage() {
       createdAt: nowIso,
     };
 
+    // Orchestrator mode: hand the goal to a background run instead of streaming a single agent loop.
+    if (orchestrator.enabled) {
+      setMessages((prev) => [...prev, userMsg, assistantMsg]);
+      setInput('');
+      try {
+        const res = await fetch(`${BASE}/api/agent/runs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            goal: trimmed,
+            repo: targetRepo,
+            plannerProvider: provider,
+            plannerModel: model === 'auto' ? undefined : model,
+            useFreeModels: orchestrator.free,
+            allowFreeForPrivate: orchestrator.allowPrivate,
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as { run?: { id: string }; error?: string } | null;
+        if (!res.ok || !data?.run) throw new Error(data?.error ?? `HTTP error ${res.status}`);
+        const newRunId = data.run.id;
+        setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, runId: newRunId } : m)));
+      } catch (err: unknown) {
+        const errorMsg = err instanceof Error ? err.message : String(err);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantMsgId ? { ...m, status: 'error', text: errorMsg } : m))
+        );
+      }
+      return;
+    }
+
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     setInput('');
     setIsRunning(true);
@@ -708,6 +760,44 @@ export function AgentsPage() {
 
           {/* Right Header Controls */}
           <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-0.5 rounded-xl border border-line bg-surface p-0.5 text-[11px] font-medium">
+              {(
+                [
+                  {
+                    key: 'enabled' as const,
+                    label: 'Orchestrator',
+                    title: 'Plan with the selected model and delegate sub-tasks to worker models in the background',
+                    show: true,
+                  },
+                  {
+                    key: 'free' as const,
+                    label: 'Free workers',
+                    title: 'Workers use free-tier models (Gemini free quota, OpenRouter :free) with automatic rate limiting',
+                    show: orchestrator.enabled,
+                  },
+                  {
+                    key: 'allowPrivate' as const,
+                    label: 'Private data',
+                    title: 'Allow free providers to receive VPS and private repo content (they may log prompts)',
+                    show: orchestrator.enabled && orchestrator.free,
+                  },
+                ]
+              )
+                .filter((o) => o.show)
+                .map((o) => (
+                  <button
+                    key={o.key}
+                    type="button"
+                    title={o.title}
+                    onClick={() => setOrchestrator((prev) => ({ ...prev, [o.key]: !prev[o.key] }))}
+                    className={`rounded-lg px-2 py-1 transition cursor-pointer ${
+                      orchestrator[o.key] ? 'bg-series/15 text-series' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+            </div>
             {messages.length > 0 && (
               <button
                 type="button"
@@ -812,6 +902,12 @@ export function AgentsPage() {
                     setExpandedTools((prev) => ({ ...prev, [toolKey]: !prev[toolKey] }))
                   }
                   onCopy={(text) => copyMessageText(m.id, text)}
+                  apiBase={BASE}
+                  onRunFinished={(text, status) =>
+                    setMessages((prev) =>
+                      prev.map((x) => (x.id === m.id && x.status === 'streaming' ? { ...x, text, status } : x))
+                    )
+                  }
                 />
               ))}
               <div ref={bottomRef} />

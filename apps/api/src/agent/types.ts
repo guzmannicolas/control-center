@@ -54,6 +54,14 @@ export interface RunAgentOptions {
   prisma?: PrismaClient;
 }
 
+/** Optional hooks injected by the orchestrator into the provider loops. */
+export interface LoopExtras {
+  /** Extra metadata merged into every LLM trace (e.g. runId, taskId). */
+  traceMeta?: Record<string, unknown>;
+  /** Awaited before every model request (used for rate limiting). May throw to abort. */
+  beforeRequest?: () => Promise<void>;
+}
+
 export interface AgentRepoOption {
   name: string;
   fullName: string;

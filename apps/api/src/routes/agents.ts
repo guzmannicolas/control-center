@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from 'fastify';
+﻿import type { FastifyPluginAsync } from 'fastify';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { runAgentLoop, type ChatTurnMessage } from '../agent/engine.js';
 import {
@@ -12,6 +12,7 @@ import {
   type AgentPermissions,
 } from '../agent/tools.js';
 import { getVaultSecretValue, upsertVaultItem, VAULT_PROJECT } from '../vault/vault.js';
+import { loadStoredPermissions } from '../agent/permissions-store.js';
 import { deployVaultToDisk } from '../vault/audit.js';
 
 function maskApiKey(secret: string | undefined): string | null {
@@ -20,16 +21,6 @@ function maskApiKey(secret: string | undefined): string | null {
     return `${secret.slice(0, 4)}...${secret.slice(-3)}`;
   }
   return `${secret.slice(0, 10)}...${secret.slice(-6)}`;
-}
-
-function loadStoredPermissions(): AgentPermissions {
-  const raw = getVaultSecretValue('AGENT_PERMISSIONS_JSON');
-  if (!raw) return normalizeAgentPermissions(null);
-  try {
-    return normalizeAgentPermissions(JSON.parse(raw) as Partial<AgentPermissions>);
-  } catch {
-    return normalizeAgentPermissions(null);
-  }
 }
 
 function getAgentVaultConfig() {
