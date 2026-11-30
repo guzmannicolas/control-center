@@ -79,12 +79,16 @@ export const GEMINI_MODELS = [
 ];
 
 export const OPENROUTER_MODELS = [
+  { id: 'openrouter/free', name: 'Free Models Auto-Router', badge: 'Auto Free' },
+  { id: 'openrouter/auto', name: 'Auto Router', badge: 'Smart' },
   { id: 'meta-llama/llama-3.3-70b-instruct', name: 'Llama 3.3 70B Instruct', badge: 'Meta' },
   { id: 'anthropic/claude-3.5-sonnet', name: 'Claude 3.5 Sonnet', badge: 'Anthropic' },
   { id: 'openai/gpt-4o', name: 'GPT-4o', badge: 'OpenAI' },
   { id: 'openai/gpt-4o-mini', name: 'GPT-4o Mini', badge: 'Fast' },
   { id: 'deepseek/deepseek-chat', name: 'DeepSeek V3', badge: 'DeepSeek' },
   { id: 'deepseek/deepseek-r1', name: 'DeepSeek R1', badge: 'Reasoning' },
+  { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'NVIDIA Nemotron 3 Ultra', badge: 'Free' },
+  { id: 'nvidia/nemotron-3.5-lightning:free', name: 'NVIDIA Nemotron 3.5 Lightning', badge: 'Free' },
   { id: 'google/gemini-2.5-flash', name: 'Gemini 2.5 Flash', badge: 'OpenRouter' },
 ];
 

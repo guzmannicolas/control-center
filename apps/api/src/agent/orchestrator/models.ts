@@ -16,8 +16,11 @@ export const DEFAULT_PLANNER = { provider: 'gemini' as Provider, model: 'gemini-
  * The default limits are conservative estimates, not guarantees.
  */
 const DEFAULT_FREE_POOL: PoolModel[] = [
+  { provider: 'openrouter', model: 'openrouter/free', limits: { rpm: 20, rpd: 250 } },
   { provider: 'gemini', model: 'gemini-2.5-flash', limits: { rpm: 8, rpd: 200 } },
   { provider: 'gemini', model: 'gemini-2.5-flash-lite', limits: { rpm: 12, rpd: 800 } },
+  { provider: 'openrouter', model: 'nvidia/nemotron-3.5-lightning:free', limits: { rpm: 15, rpd: 100 } },
+  { provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free', limits: { rpm: 15, rpd: 100 } },
   { provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', limits: { rpm: 15, rpd: 50 } },
   { provider: 'openrouter', model: 'qwen/qwen3-coder:free', limits: { rpm: 15, rpd: 50 } },
   { provider: 'openrouter', model: 'mistralai/mistral-small-3.2-24b-instruct:free', limits: { rpm: 15, rpd: 50 } },

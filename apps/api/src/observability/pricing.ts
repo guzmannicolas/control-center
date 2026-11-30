@@ -8,6 +8,10 @@ export function calculateLlmCost(
 ): number {
   const norm = model.toLowerCase();
 
+  if (norm.includes(':free') || norm === 'openrouter/free') {
+    return 0;
+  }
+
   let inputPricePerMillion = 0.10;
   let outputPricePerMillion = 0.40;
 
